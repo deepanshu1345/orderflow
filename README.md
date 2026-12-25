@@ -30,7 +30,7 @@ The script shows a normal order, a repeated request that creates nothing, two cu
     5.3s  failed     payment: refunded
 ```
 
-Ravi's payment timed out once and was retried after 5 seconds. The payment provider is a fake that times out 20% of the time, half of those after taking the money.
+Ravi's payment timed out once and was retried after 5 seconds. The payment provider is a fake that times out 20% of the time, half of those after taking the money. Now and then a payment times out on all three attempts; the demo then finds the order in the dead-letter queue and replays it, as an operator would.
 
 The API documentation is at http://127.0.0.1:8000/docs. `docker compose down -v` removes everything, including the data.
 
@@ -101,3 +101,10 @@ The tests and the crash test each use their own database.
 - The payment provider is simulated.
 - There is no authentication. The ports are only open on localhost.
 - Old rows in `outbox`, `processed_events` and `idempotency_keys` are never cleaned up.
+
+## What I would do next
+
+1. Delete old `outbox`, `processed_events` and `idempotency_keys` rows on a schedule, with a retention window longer than Kafka's, so a redelivered message is still recognised as a duplicate.
+2. Run three Kafka brokers with replication and repeat the crash test with a broker's disk lost, not just restarted.
+3. Replace the fake provider with a payment sandbox (for example Razorpay or Stripe test mode) and check that its idempotency keys behave the way the fake assumes.
+4. Add authentication and rate limits to the API before it is reachable from anywhere but localhost.

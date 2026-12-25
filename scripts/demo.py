@@ -34,19 +34,38 @@ def place(http: httpx.Client, sku: str, customer: str = "asha", key: str | None 
     return response
 
 
+def dead_letter_for(http: httpx.Client, order_id: str) -> int | None:
+    """The id of an open dead letter for this order, if there is one."""
+    for message in http.get("/dlq").json():
+        if message["key"] == order_id:
+            return message["id"]
+    return None
+
+
 def follow(http: httpx.Client, order_id: str) -> None:
-    """Print each status change until the order is finished and any refund is paid."""
-    seen, started = None, time.monotonic()
-    while time.monotonic() - started < 60:
+    """Print each status change until the order is finished and any refund is paid.
+
+    At a 20% timeout rate, about 1 order in 125 times out on all three attempts and
+    lands in the dead-letter queue. When that happens, replay it as an operator would.
+    """
+    seen, started, last_check = None, time.monotonic(), 0.0
+    while time.monotonic() - started < 120:
+        elapsed = time.monotonic() - started
         order = http.get(f"/orders/{order_id}").json()
         state = (order["status"], order["payment"])
         if state != seen:
-            print(f"  {time.monotonic() - started:5.1f}s  {state[0]:<10} payment: {state[1]}")
+            print(f"  {elapsed:5.1f}s  {state[0]:<10} payment: {state[1]}")
             seen = state
         if state[0] == "confirmed" or (state[0] == "failed" and state[1] != "charged"):
             return
+        if elapsed - last_check >= 1:
+            last_check = elapsed
+            if (message_id := dead_letter_for(http, order_id)) is not None:
+                print(f"  {elapsed:5.1f}s  payment timed out 3 times; in the dead-letter queue")
+                http.post(f"/dlq/{message_id}/replay").raise_for_status()
+                print(f"  {elapsed:5.1f}s  replayed it with POST /dlq/{message_id}/replay")
         time.sleep(0.05)
-    print("  not finished after 60s, see GET /dlq")
+    print("  not finished after 120s, see GET /dlq and `docker compose logs payments`")
 
 
 def main() -> None:

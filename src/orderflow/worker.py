@@ -137,6 +137,9 @@ class Worker:
         except Exception as exc:
             if _is_infrastructure_failure(exc):
                 raise
+            log.warning(
+                "%s attempt %d failed offset=%s: %r", self.name, failures + 1, record.offset, exc
+            )
             return await self._retry_or_dead_letter(event.event_id, record, raw, exc, failures + 1)
 
     async def _retry_or_dead_letter(
